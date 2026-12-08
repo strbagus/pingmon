@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LocalNet Ping Monitor</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --border: #1f2937;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --blue: #3b82f6;
+      --purple: #a855f7;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px;
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 20px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .title { display: flex; align-items: center; gap: 10px; }
+    .title h1 { font-size: 1.25rem; font-weight: 600; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .subtitle { font-size: 0.8rem; color: var(--muted); }
+    .controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    button {
+      background: var(--panel);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+    button:hover { color: var(--text); border-color: #374151; }
+    button.active { background: #1e293b; color: var(--text); border-color: var(--blue); }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 12px;
+    }
+    .card-label { font-weight: 600; font-size: 1rem; display: flex; align-items: center; gap: 8px; }
+    .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+    .card-ip { font-size: 0.8rem; color: var(--muted); font-family: monospace; margin-top: 2px; }
+    .badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      text-transform: uppercase;
+    }
+    .badge.up { background: rgba(16,185,129,0.15); color: var(--green); }
+    .badge.warn { background: rgba(245,158,11,0.15); color: var(--amber); }
+    .badge.down { background: rgba(239,68,68,0.15); color: var(--red); }
+    .badge.nodata { background: rgba(107,114,128,0.2); color: #9ca3af; }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+    .metric-k { font-size: 0.72rem; color: var(--muted); }
+    .metric-v { font-size: 0.95rem; font-weight: 600; font-family: monospace; margin-top: 2px; }
+    .chart-box {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 16px;
+      position: relative;
+    }
+    .chart-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      font-size: 0.9rem;
+      color: var(--muted);
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .legend { display: flex; gap: 12px; font-size: 0.78rem; }
+    .legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .lbox { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+    canvas { width: 100%; height: 260px; display: block; }
+    canvas.small { height: 140px; }
+    canvas.timeline { height: 120px; }
+    .outage-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; font-family: monospace; }
+    .outage-table th, .outage-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    .outage-table th { color: var(--muted); font-weight: 500; font-size: 0.75rem; text-transform: uppercase; }
+    .empty-msg { color: var(--muted); font-size: 0.85rem; padding: 8px 0; }
+    .tooltip {
+      position: fixed;
+      pointer-events: none;
+      background: rgba(11, 15, 23, 0.95);
+      border: 1px solid #374151;
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 0.78rem;
+      font-family: monospace;
+      display: none;
+      z-index: 20;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="title"><span class="dot"></span><h1>LocalNet Ping Monitor</h1></div>
+      <div class="subtitle" id="meta">Loading...</div>
+    </div>
+    <div class="controls">
+      <button data-range="1h" class="active">1h</button>
+      <button data-range="6h">6h</button>
+      <button data-range="24h">24h</button>
+      <button data-range="7d">7d</button>
+      <button id="refreshBtn">Refresh</button>
+    </div>
+  </header>
+
+  <section class="cards" id="cards"></section>
+
+  <section class="chart-box">
+    <div class="chart-title">
+      <span>Availability & Unreachable Timeline</span>
+      <div class="legend">
+        <span><i class="lbox" style="background:#10b981"></i>Up</span>
+        <span><i class="lbox" style="background:#f59e0b"></i>Loss</span>
+        <span><i class="lbox" style="background:#ef4444"></i>Unreachable</span>
+        <span><i class="lbox" style="background:#6b7280"></i>No Data (RPi Offline)</span>
+      </div>
+    </div>
+    <canvas id="availChart" class="timeline"></canvas>
+  </section>
+
+  <section class="chart-box">
+    <div class="chart-title"><span>Latency (avg ms — red bands = unreachable)</span><span id="latencyScale"></span></div>
+    <canvas id="latencyChart"></canvas>
+  </section>
+
+  <section class="chart-box">
+    <div class="chart-title"><span>Packet Loss (%)</span><span>0% – 100%</span></div>
+    <canvas id="lossChart" class="small"></canvas>
+  </section>
+
+  <section class="chart-box">
+    <div class="chart-title"><span>Outage Log</span><span id="outageCount"></span></div>
+    <div id="outageLog"></div>
+  </section>
+
+  <div class="tooltip" id="tooltip"></div>
+
+  <script>
+    const COLORS = ['#3b82f6', '#10b981', '#a855f7', '#f59e0b'];
+    let currentRange = '1h';
+    let lastData = null;
+
+    const fmtMs = v => (v === null || v === undefined) ? '—' : `${v.toFixed(2)} ms`;
+    const fmtPct = v => (v === null || v === undefined) ? '—' : `${v.toFixed(1)}%`;
+    const fmtDur = sec => {
+      if (!sec || sec <= 0) return '0s';
+      if (sec < 60) return `${sec}s`;
+      const m = Math.floor(sec / 60);
+      if (m < 60) return `${m}m`;
+      const h = Math.floor(m / 60), rem = m % 60;
+      return rem ? `${h}h ${rem}m` : `${h}h`;
+    };
+    const fmtTime = ts => {
+      const d = new Date(ts * 1000);
+      return currentRange === '7d'
+        ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+        : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+    };
+
+    function statusBadge(latest) {
+      if (!latest) return '<span class="badge down">NO DATA</span>';
+      if (!latest.up) return '<span class="badge down">UNREACHABLE</span>';
+      if (latest.loss_pct > 0) return `<span class="badge warn">LOSS ${latest.loss_pct.toFixed(0)}%</span>`;
+      return '<span class="badge up">UP</span>';
+    }
+
+    function renderCards(data) {
+      const el = document.getElementById('cards');
+      el.innerHTML = data.targets.map((t, i) => {
+        const c = COLORS[i % COLORS.length];
+        const l = t.latest;
+        const s = t.summary;
+        return `
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-label"><span class="swatch" style="background:${c}"></span>${t.label}</div>
+                <div class="card-ip">${t.ip}</div>
+              </div>
+              ${statusBadge(l)}
+            </div>
+            <div class="metrics">
+              <div><div class="metric-k">Last Avg</div><div class="metric-v">${l ? fmtMs(l.avg_ms) : '—'}</div></div>
+              <div><div class="metric-k">Last Jitter</div><div class="metric-v">${l ? fmtMs(l.jitter_ms) : '—'}</div></div>
+              <div><div class="metric-k">Uptime (${data.range})</div><div class="metric-v">${s.samples ? fmtPct(s.uptime_pct) : '—'}</div></div>
+              <div><div class="metric-k">Range Avg</div><div class="metric-v">${fmtMs(s.avg_ms)}</div></div>
+              <div><div class="metric-k">Outages</div><div class="metric-v">${s.outage_count ?? 0}</div></div>
+              <div><div class="metric-k">Downtime</div><div class="metric-v">${fmtDur(s.downtime_sec)}</div></div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function renderOutages(data) {
+      const outages = data.outages || [];
+      document.getElementById('outageCount').textContent = `${outages.length} event${outages.length === 1 ? '' : 's'}`;
+      const el = document.getElementById('outageLog');
+      if (!outages.length) {
+        el.innerHTML = '<div class="empty-msg">No unreachable events recorded in this range.</div>';
+        return;
+      }
+      el.innerHTML = `
+        <table class="outage-table">
+          <thead><tr><th>Target</th><th>Reason</th><th>Started</th><th>Ended</th><th>Duration</th></tr></thead>
+          <tbody>
+            ${outages.slice(0, 50).map(o => `
+              <tr>
+                <td>${o.label} <span style="color:#9ca3af">(${o.ip})</span></td>
+                <td>${o.reason === 'no_data' ? '<span class="badge nodata">RPi Offline</span>' : '<span class="badge down">Unreachable</span>'}</td>
+                <td>${new Date(o.start_ts * 1000).toLocaleString()}</td>
+                <td>${o.ongoing ? '<span class="badge down">ONGOING</span>' : new Date(o.end_ts * 1000).toLocaleString()}</td>
+                <td>${fmtDur(o.duration_sec)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    function drawAvailability(targets) {
+      const canvas = document.getElementById('availChart');
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const W = rect.width, H = rect.height;
+      const pad = { l: 135, r: 14, t: 8, b: 22 };
+      const pw = W - pad.l - pad.r;
+      const ph = H - pad.t - pad.b;
+      ctx.clearRect(0, 0, W, H);
+
+      let minTS = Infinity, maxTS = -Infinity;
+      for (const t of targets) {
+        for (const p of t.series) {
+          if (p.ts < minTS) minTS = p.ts;
+          if (p.ts > maxTS) maxTS = p.ts;
+        }
+      }
+      if (!isFinite(minTS)) return;
+      if (minTS === maxTS) { minTS -= 60; maxTS += 60; }
+
+      const xOf = ts => pad.l + ((ts - minTS) / (maxTS - minTS)) * pw;
+      const rowH = ph / Math.max(targets.length, 1);
+
+      targets.forEach((t, idx) => {
+        const y = pad.t + idx * rowH + 4;
+        const h = Math.max(rowH - 8, 12);
+        ctx.fillStyle = '#e5e7eb';
+        ctx.font = '11px monospace';
+        ctx.fillText(t.label.slice(0, 18), 4, y + h / 2 + 4);
+
+        const barW = Math.max(pw / Math.max(t.series.length, 1), 3);
+        for (const p of t.series) {
+          const x = xOf(p.ts);
+          if (p.no_data) ctx.fillStyle = '#6b7280';
+          else if (p.loss_pct >= 100 || p.avg_ms === null) ctx.fillStyle = '#ef4444';
+          else if (p.loss_pct > 0) ctx.fillStyle = '#f59e0b';
+          else ctx.fillStyle = '#10b981';
+          ctx.fillRect(x, y, barW, h);
+        }
+      });
+
+      ctx.fillStyle = '#9ca3af';
+      ctx.font = '11px monospace';
+      for (let i = 0; i <= 4; i++) {
+        const ts = minTS + ((maxTS - minTS) / 4) * i;
+        const x = xOf(ts);
+        ctx.fillText(fmtTime(ts), Math.min(Math.max(x - 20, pad.l), W - 70), H - 4);
+      }
+      canvas._meta = { minTS, maxTS, pad, pw, targets, mode: 'avail' };
+    }
+
+    function drawChart(canvasId, targets, mode) {
+      const canvas = document.getElementById(canvasId);
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const W = rect.width, H = rect.height;
+      const pad = { l: 48, r: 14, t: 12, b: 26 };
+      const pw = W - pad.l - pad.r;
+      const ph = H - pad.t - pad.b;
+
+      ctx.clearRect(0, 0, W, H);
+
+      let minTS = Infinity, maxTS = -Infinity, maxY = mode === 'loss' ? 100 : 5;
+      for (const t of targets) {
+        for (const p of t.series) {
+          if (p.ts < minTS) minTS = p.ts;
+          if (p.ts > maxTS) maxTS = p.ts;
+          if (mode === 'latency' && p.avg_ms !== null && p.avg_ms > maxY) maxY = p.avg_ms;
+        }
+      }
+      if (!isFinite(minTS)) {
+        ctx.fillStyle = '#9ca3af';
+        ctx.font = '13px monospace';
+        ctx.fillText('Waiting for samples...', pad.l, pad.t + 24);
+        return;
+      }
+      if (minTS === maxTS) { minTS -= 60; maxTS += 60; }
+      if (mode === 'latency') {
+        maxY = Math.ceil(maxY * 1.15);
+        document.getElementById('latencyScale').textContent = `0 – ${maxY} ms`;
+      }
+
+      const xOf = ts => pad.l + ((ts - minTS) / (maxTS - minTS)) * pw;
+      const yOf = val => pad.t + ph - (Math.min(Math.max(val, 0), maxY) / maxY) * ph;
+
+      // Shade unreachable (red) & no_data (gray) bands
+      for (const t of targets) {
+        const bw = Math.max(pw / Math.max(t.series.length, 1), 4);
+        for (const p of t.series) {
+          if (p.no_data) {
+            const x = xOf(p.ts);
+            ctx.fillStyle = 'rgba(107, 114, 128, 0.20)';
+            ctx.fillRect(x - bw / 2, pad.t, bw, ph);
+            ctx.fillStyle = '#6b7280';
+            ctx.fillRect(x - bw / 2, pad.t, bw, 3);
+          } else if (mode === 'latency' && (p.avg_ms === null || p.loss_pct >= 100)) {
+            const x = xOf(p.ts);
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
+            ctx.fillRect(x - bw / 2, pad.t, bw, ph);
+            ctx.fillStyle = '#ef4444';
+            ctx.fillRect(x - bw / 2, pad.t, bw, 3);
+          }
+        }
+      }
+
+      // Grid
+      ctx.strokeStyle = '#1f2937';
+      ctx.lineWidth = 1;
+      ctx.fillStyle = '#9ca3af';
+      ctx.font = '11px monospace';
+      for (let i = 0; i <= 4; i++) {
+        const val = (maxY / 4) * i;
+        const y = yOf(val);
+        ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(W - pad.r, y); ctx.stroke();
+        ctx.fillText(mode === 'loss' ? `${val.toFixed(0)}%` : `${val.toFixed(0)}`, 6, y + 4);
+      }
+      for (let i = 0; i <= 4; i++) {
+        const ts = minTS + ((maxTS - minTS) / 4) * i;
+        const x = xOf(ts);
+        const lbl = fmtTime(ts);
+        ctx.fillText(lbl, Math.min(Math.max(x - 20, pad.l), W - 70), H - 6);
+      }
+
+      // Series
+      targets.forEach((t, idx) => {
+        ctx.strokeStyle = COLORS[idx % COLORS.length];
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        let started = false;
+        for (const p of t.series) {
+          if (p.no_data) { started = false; continue; }
+          const v = mode === 'loss' ? p.loss_pct : p.avg_ms;
+          if (v === null || v === undefined) { started = false; continue; }
+          const x = xOf(p.ts), y = yOf(v);
+          if (!started) { ctx.moveTo(x, y); started = true; }
+          else { ctx.lineTo(x, y); }
+        }
+        ctx.stroke();
+      });
+
+      canvas._meta = { minTS, maxTS, pad, pw, targets, mode };
+    }
+
+    function setupHover(canvasId) {
+      const canvas = document.getElementById(canvasId);
+      const tip = document.getElementById('tooltip');
+      canvas.addEventListener('mousemove', e => {
+        const m = canvas._meta;
+        if (!m || !m.targets.length) return;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        if (x < m.pad.l || x > rect.width - m.pad.r) { tip.style.display = 'none'; return; }
+        const targetTS = m.minTS + ((x - m.pad.l) / m.pw) * (m.maxTS - m.minTS);
+        let lines = [];
+        let matchedTS = null;
+        m.targets.forEach((t, idx) => {
+          if (!t.series.length) return;
+          let best = t.series[0], bestDist = Math.abs(best.ts - targetTS);
+          for (const p of t.series) {
+            const d = Math.abs(p.ts - targetTS);
+            if (d < bestDist) { best = p; bestDist = d; }
+          }
+          matchedTS = best.ts;
+          let val;
+          if (best.no_data) {
+            val = '<span style="color:#9ca3af">NO DATA (RPi Offline)</span>';
+          } else if (m.mode === 'avail') {
+            val = (best.avg_ms === null || best.loss_pct >= 100)
+              ? '<span style="color:#ef4444">UNREACHABLE (100% loss)</span>'
+              : (best.loss_pct > 0 ? `<span style="color:#f59e0b">LOSS ${fmtPct(best.loss_pct)}</span>` : `<span style="color:#10b981">UP (${fmtMs(best.avg_ms)})</span>`);
+          } else if (m.mode === 'loss') {
+            val = fmtPct(best.loss_pct);
+          } else {
+            val = (best.avg_ms === null || best.loss_pct >= 100)
+              ? '<span style="color:#ef4444">UNREACHABLE (100% loss)</span>'
+              : `${fmtMs(best.avg_ms)} (jit ${fmtMs(best.jitter_ms)})`;
+          }
+          lines.push(`<span style="color:${COLORS[idx % COLORS.length]}">●</span> ${t.label}: ${val}`);
+        });
+        if (!lines.length) return;
+        tip.innerHTML = `<div>${new Date(matchedTS * 1000).toLocaleString()}</div>` + lines.join('<br>');
+        tip.style.display = 'block';
+        tip.style.left = Math.min(e.clientX + 12, window.innerWidth - 280) + 'px';
+        tip.style.top = (e.clientY + 12) + 'px';
+      });
+      canvas.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+    }
+
+    async function load() {
+      try {
+        const res = await fetch(`/api/stats?range=${currentRange}`);
+        const data = await res.json();
+        lastData = data;
+        document.getElementById('meta').textContent =
+          `Updated ${new Date(data.generated_at * 1000).toLocaleTimeString()} · 1m interval · ${Math.round(data.retention_hours / 24)}d SQLite retention`;
+        renderCards(data);
+        drawAvailability(data.targets);
+        drawChart('latencyChart', data.targets, 'latency');
+        drawChart('lossChart', data.targets, 'loss');
+        renderOutages(data);
+      } catch (e) {
+        document.getElementById('meta').textContent = `Error: ${e.message}`;
+      }
+    }
+
+    document.querySelectorAll('button[data-range]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('button[data-range]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentRange = btn.dataset.range;
+        load();
+      });
+    });
+    document.getElementById('refreshBtn').addEventListener('click', load);
+    window.addEventListener('resize', () => {
+      if (lastData) {
+        drawAvailability(lastData.targets);
+        drawChart('latencyChart', lastData.targets, 'latency');
+        drawChart('lossChart', lastData.targets, 'loss');
+      }
+    });
+    setupHover('availChart');
+    setupHover('latencyChart');
+    setupHover('lossChart');
+    load();
+    setInterval(load, 30000);
+  </script>
+</body>
+</html>

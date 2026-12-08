@@ -1,0 +1,26 @@
+services:
+  pingmon:
+    image: registry.strbagus.com/pingmon:v1.0.3
+    env_file:
+      - .env
+    volumes:
+      - /home/pi/docker/pingmon/data:/data
+    networks:
+      - proxy
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: any
+      placement:
+        constraints:
+          - node.hostname == rpi
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.routers.pingmon.rule=Host(`ping.strbagus.com`)"
+        - "traefik.http.routers.pingmon.entrypoints=websecure"
+        - "traefik.http.routers.pingmon.tls=true"
+        - "traefik.http.services.pingmon.loadbalancer.server.port=8080"
+
+networks:
+  proxy:
+    external: true
